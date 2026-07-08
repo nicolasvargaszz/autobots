@@ -13,6 +13,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from autobots.services.message_buffer.alerts import TelegramAlerter
 from autobots.services.message_buffer.config import MessageBufferSettings
 from autobots.services.message_buffer.metrics import MetricsRecorder
 from autobots.services.message_buffer.models import CombinedMessagePayload
@@ -32,11 +33,13 @@ class RedeliveryWorker:
         n8n_client: N8NClient,
         settings: MessageBufferSettings,
         metrics: MetricsRecorder | None = None,
+        alerter: TelegramAlerter | None = None,
     ):
         self.store = store
         self.n8n_client = n8n_client
         self.settings = settings
         self.metrics = metrics
+        self.alerter = alerter
         self._stop_event = asyncio.Event()
         self._policy = RetryPolicy(
             max_attempts=settings.dlq_max_attempts,
@@ -94,6 +97,7 @@ class RedeliveryWorker:
                         "error": str(exc),
                     },
                 )
+                await self._notify_dropped(payload, attempts, str(exc))
                 return False
 
             delay = calculate_backoff_delay(attempts, self._policy)
@@ -121,3 +125,14 @@ class RedeliveryWorker:
             },
         )
         return True
+
+    async def _notify_dropped(
+        self, payload: CombinedMessagePayload, attempts: int, error: str
+    ) -> None:
+        """Fire-and-forget operator alert; a broken alerter must not stop the loop."""
+        if not self.alerter:
+            return
+        try:
+            await self.alerter.notify_dlq_dropped(payload, attempts, error)
+        except Exception:
+            logger.exception("dlq_dropped_alert_failed")

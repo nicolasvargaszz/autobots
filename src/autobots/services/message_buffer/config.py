@@ -37,6 +37,10 @@ class MessageBufferSettings(BaseSettings):
     dlq_poll_seconds: float = Field(default=10.0, ge=1)
     stats_retention_days: int = Field(default=45, ge=1)
     stats_timezone: str = "America/Asuncion"
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_api_base_url: str = "https://api.telegram.org"
+    telegram_request_timeout_seconds: float = Field(default=10.0, ge=1)
     transcription_provider: Literal[
         "disabled", "whisper_api", "azure_whisper", "local_whisper"
     ] = "disabled"

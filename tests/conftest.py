@@ -13,5 +13,10 @@ def _ignore_local_dotenv(monkeypatch):
     default; tests must see only the values they set explicitly.
     """
     monkeypatch.setitem(MessageBufferSettings.model_config, "env_file", None)
-    for var in ("N8N_BUFFERED_WEBHOOK_SECRET", "EVOLUTION_BUFFER_WEBHOOK_SECRET"):
+    for var in (
+        "N8N_BUFFERED_WEBHOOK_SECRET",
+        "EVOLUTION_BUFFER_WEBHOOK_SECRET",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
+    ):
         monkeypatch.delenv(var, raising=False)

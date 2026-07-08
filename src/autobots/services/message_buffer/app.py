@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request, status
 from pydantic import BaseModel
 
+from autobots.services.message_buffer.alerts import TelegramAlerter
 from autobots.services.message_buffer.config import get_settings
 from autobots.services.message_buffer.debouncer import DebounceWorker
 from autobots.services.message_buffer.logging_config import configure_logging
@@ -33,6 +34,7 @@ class AppState:
 
     store: RedisMessageStore | None = None
     metrics: MetricsRecorder | None = None
+    alerter: TelegramAlerter | None = None
     worker: DebounceWorker | None = None
     worker_task: asyncio.Task[None] | None = None
     redelivery_worker: RedeliveryWorker | None = None
@@ -82,12 +84,13 @@ class DLQResponse(BaseModel):
 async def lifespan(_: FastAPI):
     state.store = RedisMessageStore.from_settings(settings)
     state.metrics = MetricsRecorder(state.store.redis, settings)
+    state.alerter = TelegramAlerter(settings)
     n8n_client = N8NClient(settings)
     state.transcription_service = AudioTranscriptionService(settings)
     state.worker = DebounceWorker(state.store, n8n_client, settings, metrics=state.metrics)
     state.worker_task = asyncio.create_task(state.worker.run_forever())
     state.redelivery_worker = RedeliveryWorker(
-        state.store, n8n_client, settings, metrics=state.metrics
+        state.store, n8n_client, settings, metrics=state.metrics, alerter=state.alerter
     )
     state.redelivery_task = asyncio.create_task(state.redelivery_worker.run_forever())
     try:
@@ -101,6 +104,8 @@ async def lifespan(_: FastAPI):
             await state.worker_task
         if state.redelivery_task:
             await state.redelivery_task
+        if state.alerter:
+            await state.alerter.close()
         if state.store:
             await state.store.close()
 

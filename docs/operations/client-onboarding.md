@@ -47,7 +47,7 @@ Rules that stay in every prompt:
 
 1. Create a Telegram group "Leads <Client>" with the owner and whoever answers.
 2. Add the agency bot to the group; get the chat id (`https://api.telegram.org/bot<token>/getUpdates` after someone writes in the group).
-3. Put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the droplet `.env`.
+3. Put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the droplet `.env`. The buffer service reads the same two variables to alert this chat when a message exhausts its redelivery retries (`dlq_dropped`) — no extra setup needed.
 
 ## 6. Import and wire the workflows
 
