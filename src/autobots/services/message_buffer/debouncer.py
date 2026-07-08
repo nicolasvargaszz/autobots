@@ -81,11 +81,14 @@ class DebounceWorker:
                 return False
 
             payload = combine_buffered_messages(messages)
+            meta = await self.store.get_meta(session_id)
             await self.n8n_client.send(payload)
+            forwarded_at = time.time()
             await self.store.delete_session(session_id)
             if self.metrics:
                 await self.metrics.record_flush(payload.instance, payload.message_count)
                 await self.metrics.record(payload.instance, "forward_ok")
+                await self._record_latency(payload.instance, meta, forwarded_at)
             logger.info(
                 "buffer_flushed",
                 extra={
@@ -119,3 +122,19 @@ class DebounceWorker:
             return False
         finally:
             await self.store.release_lock(session_id)
+
+    async def _record_latency(
+        self, instance: str, meta: dict[str, str], forwarded_at: float
+    ) -> None:
+        """Record webhook→forward latency from the session's first_event_at."""
+        if not self.metrics:
+            return
+        try:
+            first_event_at = float(meta.get("first_event_at", "0"))
+        except ValueError:
+            first_event_at = 0.0
+        if first_event_at <= 0:
+            return
+        await self.metrics.record_forward_latency(
+            instance, (forwarded_at - first_event_at) * 1000
+        )

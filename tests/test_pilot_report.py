@@ -57,6 +57,25 @@ def test_out_of_hours_share_uses_business_hours():
     assert "08:00–18:00" in report
 
 
+def test_average_first_reply_time_rendered_in_seconds():
+    rows = _daily_rows()
+    # 39 direct forwards averaging 10.5 s (sum in milliseconds).
+    rows[0]["forward_latency_ms_sum"] = 157_500
+    rows[0]["forward_latency_count"] = 15
+    rows[1]["forward_latency_ms_sum"] = 252_000
+    rows[1]["forward_latency_count"] = 24
+
+    report = build_pilot_report("demo", rows, {10: 100})
+
+    assert "en promedio 10,5 segundos" in report
+
+
+def test_first_reply_time_omitted_without_samples():
+    report = build_pilot_report("demo", _daily_rows(), {10: 100})
+
+    assert "segundos** después del primer mensaje" not in report
+
+
 def test_no_lost_messages_note_when_nothing_dropped():
     report = build_pilot_report("demo", _daily_rows(), {10: 100})
 

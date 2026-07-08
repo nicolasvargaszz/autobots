@@ -84,7 +84,7 @@ Through the SSH tunnel to the Evolution manager: create the instance (`<client>-
   PYTHONPATH=src python -m autobots.reporting.pilot_report \
       --instance <client>-main --days 7 --business-hours 08-18 --output reporte.md
   ```
-  It shows messages handled, instant replies, the share of inquiries arriving outside business hours, peak hours, and reliability — in Spanish, ready to read with the client. Cross-check leads captured in Notion.
+  It shows messages handled, instant replies, the average time until the bot starts answering, the share of inquiries arriving outside business hours, peak hours, and reliability — in Spanish, ready to read with the client. Cross-check leads captured in Notion.
 - Leave the session monitor active: it alerts if the WhatsApp session drops (re-pairing takes 2 minutes with the QR).
 
 ## 10. Offboarding (if the pilot does not convert)

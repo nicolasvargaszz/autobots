@@ -364,10 +364,17 @@ async def admin_stats(
         for field in daily[0]
         if field != "date"
     }
+    latency_count = totals.get("forward_latency_count", 0)
+    avg_first_reply_seconds = (
+        round(totals.get("forward_latency_ms_sum", 0) / latency_count / 1000, 1)
+        if latency_count
+        else None
+    )
     return {
         "instance": instance,
         "days": days,
         "totals": totals,
+        "avg_first_reply_seconds": avg_first_reply_seconds,
         "daily": daily,
         "hourly": {str(hour): count for hour, count in hourly.items()},
     }

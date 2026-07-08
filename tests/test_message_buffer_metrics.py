@@ -4,7 +4,11 @@ import pytest
 from fakeredis import FakeAsyncRedis
 
 from autobots.services.message_buffer.config import MessageBufferSettings
+from autobots.services.message_buffer.debouncer import DebounceWorker
 from autobots.services.message_buffer.metrics import MetricsRecorder
+from autobots.services.message_buffer.models import IncomingMessage, MessageType
+from autobots.services.message_buffer.n8n_client import N8NDeliveryError
+from autobots.services.message_buffer.redis_store import RedisMessageStore
 
 
 def _recorder(redis=None, **overrides) -> MetricsRecorder:
@@ -48,6 +52,83 @@ async def test_record_flush_tracks_fragments():
     daily = await recorder.read_daily("demo", 1)
     assert daily[-1]["flushes"] == 2
     assert daily[-1]["fragments_flushed"] == 8
+
+
+@pytest.mark.asyncio
+async def test_record_forward_latency_accumulates_sum_and_count():
+    recorder = _recorder()
+
+    await recorder.record_forward_latency("demo", 9_500.0)
+    await recorder.record_forward_latency("demo", 500.0)
+
+    daily = await recorder.read_daily("demo", 1)
+    assert daily[-1]["forward_latency_ms_sum"] == 10_000
+    assert daily[-1]["forward_latency_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_record_forward_latency_ignores_negative_samples():
+    recorder = _recorder()
+
+    await recorder.record_forward_latency("demo", -5.0)
+
+    daily = await recorder.read_daily("demo", 1)
+    assert daily[-1]["forward_latency_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_flush_records_webhook_to_forward_latency():
+    class HappyN8NClient:
+        async def send(self, payload) -> None:
+            return None
+
+    redis = FakeAsyncRedis(decode_responses=True)
+    settings = MessageBufferSettings()
+    store = RedisMessageStore(redis, settings)
+    recorder = MetricsRecorder(redis, settings)
+    worker = DebounceWorker(store, HappyN8NClient(), settings, metrics=recorder)
+    message = IncomingMessage(
+        instance="demo",
+        phone="595981123456",
+        message_id="m1",
+        message_type=MessageType.TEXT,
+        text="Hola",
+    )
+    await store.append_message(message)
+
+    assert await worker.flush_session(message.session_id) is True
+
+    daily = await recorder.read_daily("demo", 1)
+    assert daily[-1]["forward_latency_count"] == 1
+    # Sub-second in tests, but the sample must exist and not be negative.
+    assert daily[-1]["forward_latency_ms_sum"] >= 0
+
+
+@pytest.mark.asyncio
+async def test_failed_flush_records_no_latency():
+    class DownN8NClient:
+        async def send(self, payload) -> None:
+            raise N8NDeliveryError("n8n returned HTTP 502")
+
+    redis = FakeAsyncRedis(decode_responses=True)
+    settings = MessageBufferSettings()
+    store = RedisMessageStore(redis, settings)
+    recorder = MetricsRecorder(redis, settings)
+    worker = DebounceWorker(store, DownN8NClient(), settings, metrics=recorder)
+    message = IncomingMessage(
+        instance="demo",
+        phone="595981123456",
+        message_id="m1",
+        message_type=MessageType.TEXT,
+        text="Hola",
+    )
+    await store.append_message(message)
+
+    assert await worker.flush_session(message.session_id) is False
+
+    daily = await recorder.read_daily("demo", 1)
+    assert daily[-1]["forward_latency_count"] == 0
+    assert daily[-1]["forward_failed"] == 1
 
 
 @pytest.mark.asyncio

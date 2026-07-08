@@ -77,7 +77,7 @@ Key pieces:
 - `n8n_client.py` / `retry.py` — outbound forwarding and backoff math.
 - `redelivery.py` — `RedeliveryWorker` retries dead-lettered payloads (Redis DLQ: `dlq:pending` zset + `dlq:entry:*`) with exponential backoff until `DLQ_MAX_ATTEMPTS`.
 - `alerts.py` — `TelegramAlerter`, fire-and-forget operator alerts straight to the Telegram Bot API (not via n8n: a `dlq_dropped` means n8n is down). Disabled until `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` are set.
-- `metrics.py` — `MetricsRecorder`, per-instance daily/hourly Redis counters (fire-and-forget; must never break the pipeline). Read by `/admin/stats` and `autobots.reporting.pilot_report`.
+- `metrics.py` — `MetricsRecorder`, per-instance daily/hourly Redis counters (fire-and-forget; must never break the pipeline), including webhook→forward latency samples (sum + count; direct forwards only, DLQ redeliveries excluded). Read by `/admin/stats` and `autobots.reporting.pilot_report`.
 - `transcription.py` / `audio.py` — optional voice-note transcription (off by default, `TRANSCRIPTION_PROVIDER=disabled`).
 - Webhook auth uses HMAC secrets (`EVOLUTION_BUFFER_WEBHOOK_SECRET` inbound, `N8N_BUFFERED_WEBHOOK_SECRET` outbound). The `/admin/*` endpoints require `ADMIN_API_TOKEN` via the `X-Autobots-Admin-Token` header and fail closed (503) when unset.
 

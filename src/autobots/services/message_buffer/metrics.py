@@ -37,6 +37,13 @@ DAILY_FIELDS = (
     "forward_failed",
     "dlq_redelivered",
     "dlq_dropped",
+    # First-reply latency: wall-clock ms from the first fragment's webhook
+    # arrival to the successful forward to n8n. Sum + count so any window's
+    # average can be derived; direct forwards only (DLQ redeliveries would
+    # fold hours of outage into the "typical experience" number — they are
+    # already reported separately as dlq_redelivered).
+    "forward_latency_ms_sum",
+    "forward_latency_count",
 )
 
 
@@ -92,6 +99,26 @@ class MetricsRecorder:
                 await pipe.execute()
         except Exception:
             logger.warning("metrics_record_failed", extra={"instance": instance, "field": "flushes"})
+
+    async def record_forward_latency(self, instance: str, latency_ms: float) -> None:
+        """Record one webhook→forward latency sample (successful direct forwards)."""
+        if latency_ms < 0:
+            return
+        now = self._local_now()
+        day = now.strftime("%Y-%m-%d")
+        ttl = self.settings.stats_retention_days * 86400
+        daily_key = RedisKeyBuilder.stats_daily(instance, day)
+        try:
+            async with self.redis.pipeline(transaction=False) as pipe:
+                pipe.hincrby(daily_key, "forward_latency_ms_sum", int(latency_ms))
+                pipe.hincrby(daily_key, "forward_latency_count", 1)
+                pipe.expire(daily_key, ttl)
+                await pipe.execute()
+        except Exception:
+            logger.warning(
+                "metrics_record_failed",
+                extra={"instance": instance, "field": "forward_latency"},
+            )
 
     async def read_daily(self, instance: str, days: int) -> list[dict[str, int | str]]:
         """Return one row per local day (oldest first), zero-filled fields."""

@@ -63,6 +63,10 @@ def build_pilot_report(
     redelivered = _sum(daily, "dlq_redelivered")
     dropped = _sum(daily, "dlq_dropped")
 
+    latency_ms_sum = _sum(daily, "forward_latency_ms_sum")
+    latency_count = _sum(daily, "forward_latency_count")
+    avg_first_reply_s = latency_ms_sum / latency_count / 1000 if latency_count else 0.0
+
     total_by_hour = sum(hourly.values())
     out_of_hours = sum(
         count for hour, count in hourly.items() if not open_hour <= hour < close_hour
@@ -93,6 +97,12 @@ def build_pilot_report(
         "en una sola respuesta.",
     ]
 
+    if latency_count:
+        lines.append(
+            f"- **Cada consulta se empezó a atender en promedio {_dec(avg_first_reply_s)} "
+            "segundos** después del primer mensaje del cliente (incluye la pausa "
+            "que agrupa mensajes seguidos en una sola consulta)."
+        )
     if total_by_hour:
         lines.append(
             f"- **{out_pct}% de los mensajes llegaron fuera del horario de atención** "
