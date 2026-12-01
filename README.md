@@ -6,6 +6,8 @@ WhatsApp lead qualification for small businesses in Paraguay: an AI agent answer
 
 **Agency landing page:** [nicolasvargaszz.github.io/autobots](https://nicolasvargaszz.github.io/autobots/)
 
+[![Autobots landing page](docs/images/landing.jpg)](https://nicolasvargaszz.github.io/autobots/)
+
 Built as the delivery system for a real automation service (fixed-scope packages, setup fee + monthly maintenance), not as a demo. Everything here deploys to a $12/month droplet and runs on GitHub Student Pack credits.
 
 ## The problem
@@ -34,10 +36,33 @@ flowchart LR
     D -- reply --> B
 ```
 
+One conversation, end to end:
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant E as Evolution API
+    participant B as Buffer (FastAPI + Redis)
+    participant N as n8n + LLM
+    participant T as Owner (Telegram)
+    C->>E: "Hola"
+    C->>E: "tienen taladros?"
+    C->>E: "precio?"
+    E->>B: 3 webhooks (retries deduplicated)
+    Note over B: waits for an 8 s quiet window
+    B->>N: 1 combined message
+    alt n8n is down
+        B->>B: dead-letter queue, exponential backoff
+        B-->>T: alert if the last retry fails
+    end
+    N->>E: reply in Paraguayan Spanish
+    N-->>T: hot lead: handoff with full context
+```
+
 Two custom pieces do the work n8n cannot do well alone:
 
-- **Message buffer service** (`src/autobots/services/message_buffer/`) — FastAPI + Redis. Debounces WhatsApp message fragments per sender (8s quiet window), deduplicates webhook retries, optionally transcribes voice notes (Whisper via OpenAI or Azure), and forwards one combined payload to n8n. When n8n is down, payloads are parked in a dead-letter queue and redelivered automatically with bounded exponential backoff — no message is lost.
-- **n8n workflow templates** (`n8n/workflows/`) — the flagship buffered-inbound workflow (intent classification, Notion memory upsert, anti-repetition reply validation, Telegram handoff), plus an error-alert workflow and a WhatsApp session monitor. All templates are sanitized: every secret and ID comes from environment variables.
+- **Message buffer service** (`src/autobots/services/message_buffer/`): FastAPI + Redis. Debounces WhatsApp message fragments per sender (8s quiet window), deduplicates webhook retries, optionally transcribes voice notes (Whisper via OpenAI or Azure), and forwards one combined payload to n8n. When n8n is down, payloads are parked in a dead-letter queue and redelivered automatically with bounded exponential backoff; if a payload still fails after the last retry, the operator gets a Telegram alert.
+- **n8n workflow templates** (`n8n/workflows/`): the flagship buffered-inbound workflow (intent classification, Notion memory upsert, anti-repetition reply validation, Telegram handoff), plus an error-alert workflow and a WhatsApp session monitor. All templates are sanitized: every secret and ID comes from environment variables.
 
 AI calls are provider-agnostic: `AI_PROVIDER=azure` uses Azure OpenAI (Student Pack credits), `AI_PROVIDER=gemini` uses the Gemini free tier. Switching is a `.env` change; request building and response parsing handle both shapes.
 
@@ -53,24 +78,24 @@ AI calls are provider-agnostic: `AI_PROVIDER=azure` uses Azure OpenAI (Student P
 
 The buffer service is built to be run for paying clients, not just demoed:
 
-- **Dead-letter queue** — undeliverable payloads are retried with exponential backoff (`DLQ_*` settings) and can be inspected, replayed, or discarded through the admin API. A payload that exhausts its retry budget is logged, counted, **and alerted to the operator on Telegram in the moment**, with the contact and a preview of what they wrote so a human can answer manually. The alert goes straight to the Telegram Bot API (same bot/chat as the n8n alerts) rather than through n8n — n8n being unreachable is what causes a drop in the first place.
-- **Admin API** — `GET /admin/buffers` (sessions waiting in the buffer), `GET /admin/dlq` + `POST /admin/dlq/replay`, and `GET /admin/stats` (per-instance daily counters + hourly histogram). All fail closed behind an `X-Autobots-Admin-Token` header; the endpoints return 503 until `ADMIN_API_TOKEN` is set.
-- **Per-client usage metrics** — every instance gets daily counters (messages, combined bursts, voice notes, duplicates, delivery outcomes, webhook→forward latency) and an hourly histogram bucketed in the client's timezone (`STATS_TIMEZONE`). `GET /admin/stats` derives `avg_first_reply_seconds` from the latency samples.
-- **Pilot report** — `python -m autobots.reporting.pilot_report --instance cliente-main --days 7` renders the metrics as a Spanish Markdown report for the day-7 pilot review: messages handled, instant replies, **average time until the bot starts answering**, share of inquiries arriving outside business hours, peak hours, and reliability.
+- **Dead-letter queue**: undeliverable payloads are retried with exponential backoff (`DLQ_*` settings) and can be inspected, replayed, or discarded through the admin API. A payload that exhausts its retry budget is logged, counted, **and alerted to the operator on Telegram in the moment**, with the contact and a preview of what they wrote so a human can answer manually. The alert goes straight to the Telegram Bot API (same bot/chat as the n8n alerts) rather than through n8n, because n8n being unreachable is what causes a drop in the first place.
+- **Admin API**: `GET /admin/buffers` (sessions waiting in the buffer), `GET /admin/dlq` + `POST /admin/dlq/replay`, and `GET /admin/stats` (per-instance daily counters + hourly histogram). All fail closed behind an `X-Autobots-Admin-Token` header; the endpoints return 503 until `ADMIN_API_TOKEN` is set.
+- **Per-client usage metrics**: every instance gets daily counters (messages, combined bursts, voice notes, duplicates, delivery outcomes, webhook→forward latency) and an hourly histogram bucketed in the client's timezone (`STATS_TIMEZONE`). `GET /admin/stats` derives `avg_first_reply_seconds` from the latency samples.
+- **Pilot report**: `python -m autobots.reporting.pilot_report --instance cliente-main --days 7` renders the metrics as a Spanish Markdown report for the day-7 pilot review: messages handled, instant replies, **average time until the bot starts answering**, share of inquiries arriving outside business hours, peak hours, and reliability.
 
 ## Repository layout
 
 Full map with the reasoning behind every directory: [docs/REPO-MAP.md](docs/REPO-MAP.md). The short version:
 
-- `src/autobots/services/message_buffer/` — the FastAPI buffer service
-- `n8n/workflows/` — sanitized n8n workflow templates (`legacy/` holds the superseded PoC); raw live exports stay in the untracked `n8n/exports/`
-- `web/` — static landing page (vanilla HTML/CSS, no build step), deployed to GitHub Pages on every push to `main`
-- `docs/architecture/` — design notes: buffer + AI flow, conversation memory, error handling, handoff
-- `docs/deployment/` — Docker local setup and the DigitalOcean production guide
-- `docs/operations/` — the client onboarding runbook (signed pilot → live in one day)
-- `docs/legacy/` — preserved docs from the pre-Autobots WhatsApp automation, reference only
-- `src/autobots/{scrapers,leads,outreach,dashboard}/` — lead-generation tooling from the project this grew out of (Google Maps/Properstar scraping, lead scoring, manual outreach links)
-- `prompts/`, `docs/business/`, `docs/handbook/` — per-niche agent prompts, business strategy, and personal notes, kept local and untracked
+- `src/autobots/services/message_buffer/`: the FastAPI buffer service
+- `n8n/workflows/`: sanitized n8n workflow templates (`legacy/` holds the superseded PoC); raw live exports stay in the untracked `n8n/exports/`
+- `web/`: static landing page (vanilla HTML/CSS, no build step), deployed to GitHub Pages on every push to `main`
+- `docs/architecture/`: design notes: buffer + AI flow, conversation memory, error handling, handoff
+- `docs/deployment/`: Docker local setup and the DigitalOcean production guide
+- `docs/operations/`: the client onboarding runbook (signed pilot → live in one day)
+- `docs/legacy/`: preserved docs from the pre-Autobots WhatsApp automation, reference only
+- `src/autobots/{scrapers,leads,outreach,dashboard}/`: lead-generation tooling from the project this grew out of (Google Maps/Properstar scraping, lead scoring, manual outreach links)
+- `prompts/`, `docs/business/`, `docs/handbook/`: per-niche agent prompts, business strategy, and personal notes, kept local and untracked
 
 ## Running it
 
@@ -107,8 +132,8 @@ For a business receiving ~30 inquiries a day, an owner spends 2–3 hours daily 
 
 ## Boundaries
 
-This system answers inbound messages. It does not send bulk or outbound campaigns — that is a deliberate product boundary, not a missing feature. Human handoff stays enabled in every deployment.
+This system answers inbound messages. It does not send bulk or outbound campaigns: that is a deliberate product boundary, not a missing feature. Human handoff stays enabled in every deployment.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
